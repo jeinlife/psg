@@ -1,0 +1,25 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ground: #faf7f3;
+  --color-surface: #ffffff;
+  --color-ink: #2b2420;
+  --color-ink-soft: #5c5248;
+  --color-mut: #8a7e72;
+  --color-line: #e7dfd4;
+  --color-accent: #8c5a3c;
+  --color-accent-soft: #f3eae2;
+  --color-good: #3e6b4f;
+  --color-good-soft: #eaf1ec;
+  --color-bad: #b04a3a;
+}
+
+body {
+  background: var(--color-ground);
+  color: var(--color-ink);
+}
+
+input, select, textarea {
+  @apply rounded-md border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-accent;
+}
+label { @apply text-xs font-medium text-mut; }
