@@ -1,6 +1,12 @@
 import { NextRequest } from "next/server";
 import ExcelJS from "exceljs";
 import { getDb, getBusiness } from "@/lib/db";
+import {
+  accountSummaryRows,
+  estimateIncomeTax,
+  estimateVat,
+  vatSummaryRows,
+} from "@/lib/tax";
 
 export const runtime = "nodejs";
 
@@ -123,6 +129,9 @@ export async function GET(req: NextRequest) {
     });
   });
 
+  addVatSummarySheets(wb, db, year, biz.taxpayer_type);
+  addAccountSummarySheet(wb, db, year);
+
   const buffer = await wb.xlsx.writeBuffer();
   const filename = encodeURIComponent(`간편장부_${year}.xlsx`);
   return new Response(buffer as ArrayBuffer, {
@@ -131,4 +140,128 @@ export async function GET(req: NextRequest) {
       "Content-Disposition": `attachment; filename="ledger_${year}.xlsx"; filename*=UTF-8''${filename}`,
     },
   });
+}
+
+type Db = ReturnType<typeof getDb>;
+
+function styleHeader(ws: ExcelJS.Worksheet, rowNum: number) {
+  ws.getRow(rowNum).eachCell((cell) => {
+    cell.font = { bold: true };
+    cell.alignment = { horizontal: "center" };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF2EDE4" } };
+    cell.border = { top: { style: "thin" }, bottom: { style: "thin" }, left: { style: "thin" }, right: { style: "thin" } };
+  });
+}
+
+// 부가세 신고 참고 집계: 과세기간별로 매출(채널별)·매입(증빙별)과 예상 세액 구성요소
+function addVatSummarySheets(wb: ExcelJS.Workbook, db: Db, year: number, taxpayerType: string) {
+  const periods =
+    taxpayerType === "simplified"
+      ? [{ name: `부가세 집계(${year}년)`, start: 1, end: 12 }]
+      : [
+          { name: `부가세 집계(1기 1-6월)`, start: 1, end: 6 },
+          { name: `부가세 집계(2기 7-12월)`, start: 7, end: 12 },
+        ];
+
+  for (const p of periods) {
+    const ws = wb.addWorksheet(p.name);
+    const { sales, purchases } = vatSummaryRows(db, year, p.start, p.end);
+    const est = estimateVat(db, year, p.start, p.end);
+
+    ws.mergeCells("A1:D1");
+    ws.getCell("A1").value = `부가가치세 신고 참고 집계 — ${est.periodLabel}`;
+    ws.getCell("A1").font = { bold: true, size: 13 };
+
+    let row = 3;
+    const section = (title: string, rows: { label: string; count: number; amount: number; vat: number }[]) => {
+      ws.getCell(`A${row}`).value = title;
+      ws.getCell(`A${row}`).font = { bold: true };
+      row++;
+      ws.getRow(row).values = ["구분", "건수", "공급가액", "부가세"];
+      styleHeader(ws, row);
+      row++;
+      let ta = 0, tv = 0, tc = 0;
+      for (const r of rows) {
+        ws.getRow(row).values = [r.label, r.count, r.amount, r.vat];
+        ta += r.amount; tv += r.vat; tc += r.count;
+        row++;
+      }
+      ws.getRow(row).values = ["합계", tc, ta, tv];
+      ws.getRow(row).font = { bold: true };
+      row += 2;
+    };
+
+    section("매출 (채널별)", sales);
+    section("매입 (증빙별)", purchases);
+
+    ws.getCell(`A${row}`).value = "예상 세액 (참고용)";
+    ws.getCell(`A${row}`).font = { bold: true };
+    row++;
+    const lines: [string, number][] =
+      taxpayerType === "simplified"
+        ? [
+            ["매출 총액(공급대가)", est.salesGross],
+            ["카드 등 발행세액공제(-)", est.cardCredit],
+            ["예상 납부세액", est.estimated],
+          ]
+        : [
+            ["매출세액", est.salesVat],
+            ["매입세액(-)", est.purchaseVat],
+            ["의제매입세액공제(-)", est.deemedInputCredit],
+            ["카드 등 발행세액공제(-)", est.cardCredit],
+            ["예상 납부세액", est.estimated],
+          ];
+    for (const [label, value] of lines) {
+      ws.getRow(row).values = [label, "", "", value];
+      row++;
+    }
+
+    ws.columns = [{ width: 28 }, { width: 8 }, { width: 14 }, { width: 14 }];
+    ws.getColumn(3).numFmt = "#,##0";
+    ws.getColumn(4).numFmt = "#,##0";
+    ws.getColumn(2).numFmt = "#,##0";
+  }
+}
+
+// 계정과목별 연간 집계: 종소세 총수입금액 및 필요경비명세서 작성용
+function addAccountSummarySheet(wb: ExcelJS.Workbook, db: Db, year: number) {
+  const ws = wb.addWorksheet("계정과목별 집계");
+  const rows = accountSummaryRows(db, year);
+  const incomeTax = estimateIncomeTax(db, year);
+  const KIND_KO: Record<string, string> = { income: "수입", expense: "비용", asset: "고정자산" };
+
+  ws.mergeCells("A1:E1");
+  ws.getCell("A1").value = `계정과목별 집계 (${year}년) — 총수입금액 및 필요경비명세서 참고`;
+  ws.getCell("A1").font = { bold: true, size: 13 };
+
+  ws.getRow(3).values = ["계정과목", "구분", "건수", "공급가액", "부가세"];
+  styleHeader(ws, 3);
+  let row = 4;
+  for (const r of rows) {
+    ws.getRow(row).values = [r.label, KIND_KO[r.kind] ?? r.kind, r.count, r.amount, r.vat];
+    row++;
+  }
+
+  row++;
+  ws.getCell(`A${row}`).value = "종합소득세 개략 추정 (기본공제만 반영한 참고치)";
+  ws.getCell(`A${row}`).font = { bold: true };
+  row++;
+  const lines: [string, number | string][] = [
+    ["총수입금액", incomeTax.totalIncome],
+    ["필요경비(-)", incomeTax.totalExpense],
+    ["소득금액", incomeTax.netIncome],
+    ["기본공제(-)", incomeTax.basicDeduction],
+    ["과세표준(개략)", incomeTax.taxBase],
+    ["적용세율", `${Math.round(incomeTax.rate * 100)}%`],
+    ["산출세액", incomeTax.calculatedTax],
+    ["지방소득세(10%)", incomeTax.localTax],
+    ["예상 합계", incomeTax.total],
+  ];
+  for (const [label, value] of lines) {
+    ws.getRow(row).values = [label, "", "", "", value];
+    row++;
+  }
+
+  ws.columns = [{ width: 20 }, { width: 10 }, { width: 8 }, { width: 14 }, { width: 14 }];
+  for (const c of [3, 4, 5]) ws.getColumn(c).numFmt = "#,##0";
 }

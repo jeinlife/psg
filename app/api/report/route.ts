@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb, getBusiness } from "@/lib/db";
-import { estimateVat } from "@/lib/tax";
+import { estimateIncomeTax, estimateVat } from "@/lib/tax";
 
 export const runtime = "nodejs";
 
@@ -32,5 +32,7 @@ export async function GET(req: NextRequest) {
       ? [estimateVat(db, year, 1, 12)]
       : [estimateVat(db, year, 1, 6), estimateVat(db, year, 7, 12)];
 
-  return NextResponse.json({ year, taxpayerType: biz.taxpayer_type, monthly, vat });
+  const incomeTax = estimateIncomeTax(db, year);
+
+  return NextResponse.json({ year, taxpayerType: biz.taxpayer_type, monthly, vat, incomeTax });
 }

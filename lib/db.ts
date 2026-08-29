@@ -54,6 +54,15 @@ function migrate(db: Database.Database) {
     );
     CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(date);
 
+    -- 종합소득세 누진세율표 (연도별)
+    CREATE TABLE IF NOT EXISTS income_tax_brackets (
+      year INTEGER NOT NULL,
+      upto INTEGER,                 -- 과세표준 상한(원). NULL이면 최고 구간
+      rate REAL NOT NULL,
+      quick_deduction INTEGER NOT NULL, -- 누진공제액
+      PRIMARY KEY (year, rate)
+    );
+
     -- 연도별 세법 수치: 세율·한도는 매년 바뀌므로 코드에 하드코딩하지 않는다.
     CREATE TABLE IF NOT EXISTS tax_rules (
       year INTEGER PRIMARY KEY,
@@ -83,6 +92,24 @@ function migrate(db: Database.Database) {
   `);
   const thisYear = new Date().getFullYear();
   for (let y = thisYear - 1; y <= thisYear + 1; y++) insertRule.run(y);
+
+  // 종합소득세 기본세율 (2023년 이후 기준). 개정 시 연도별로 갱신할 것.
+  const BRACKETS: [number | null, number, number][] = [
+    [14000000, 0.06, 0],
+    [50000000, 0.15, 1260000],
+    [88000000, 0.24, 5760000],
+    [150000000, 0.35, 15440000],
+    [300000000, 0.38, 19940000],
+    [500000000, 0.4, 25940000],
+    [1000000000, 0.42, 35940000],
+    [null, 0.45, 65940000],
+  ];
+  const insertBracket = db.prepare(
+    "INSERT OR IGNORE INTO income_tax_brackets (year, upto, rate, quick_deduction) VALUES (?, ?, ?, ?)"
+  );
+  for (let y = thisYear - 1; y <= thisYear + 1; y++) {
+    for (const [upto, rate, qd] of BRACKETS) insertBracket.run(y, upto, rate, qd);
+  }
 }
 
 export type Business = { id: number; name: string; taxpayer_type: "general" | "simplified" };
@@ -100,6 +127,25 @@ export type TaxRules = {
 
 export function getBusiness(db: Database.Database): Business {
   return db.prepare("SELECT * FROM business WHERE id = 1").get() as Business;
+}
+
+export type Bracket = { upto: number | null; rate: number; quick_deduction: number };
+
+export function getIncomeTaxBrackets(db: Database.Database, year: number): Bracket[] {
+  let rows = db
+    .prepare("SELECT upto, rate, quick_deduction FROM income_tax_brackets WHERE year = ? ORDER BY rate")
+    .all(year) as Bracket[];
+  if (rows.length === 0) {
+    const latest = db
+      .prepare("SELECT MAX(year) AS y FROM income_tax_brackets")
+      .get() as { y: number | null };
+    if (latest.y != null) {
+      rows = db
+        .prepare("SELECT upto, rate, quick_deduction FROM income_tax_brackets WHERE year = ? ORDER BY rate")
+        .all(latest.y) as Bracket[];
+    }
+  }
+  return rows;
 }
 
 export function getTaxRules(db: Database.Database, year: number): TaxRules {

@@ -6,22 +6,34 @@ import { CHANNEL_LABELS, EVIDENCE_LABELS } from "@/lib/accounts";
 type Tx = {
   id: number;
   date: string;
+  account_id: number;
   account_name: string;
   account_kind: string;
   description: string;
   counterparty: string;
   amount: number;
   vat_amount: number;
+  vat_type: string;
   channel: string | null;
   evidence: string | null;
+  deemed_input: number;
+  memo: string;
 };
+
+type Account = { id: number; code: string; name: string; kind: string };
 
 const fmt = (n: number) => n.toLocaleString("ko-KR");
 
 export default function LedgerPage() {
   const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
   const [rows, setRows] = useState<Tx[]>([]);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [editing, setEditing] = useState<Tx | null>(null);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    fetch("/api/accounts").then((r) => r.json()).then(setAccounts);
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -114,7 +126,10 @@ export default function LedgerPage() {
                       r.evidence ? EVIDENCE_LABELS[r.evidence] : null,
                     ].filter(Boolean).join(" · ")}
                   </td>
-                  <td className="px-3 py-2 text-right">
+                  <td className="px-3 py-2 text-right whitespace-nowrap">
+                    <button onClick={() => setEditing(r)} className="mr-2 text-xs text-mut hover:text-accent">
+                      수정
+                    </button>
                     <button onClick={() => remove(r.id)} className="text-xs text-mut hover:text-bad">
                       삭제
                     </button>
@@ -125,6 +140,158 @@ export default function LedgerPage() {
           </tbody>
         </table>
       </div>
+
+      {editing && (
+        <EditModal
+          tx={editing}
+          accounts={accounts}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            load();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function EditModal({
+  tx,
+  accounts,
+  onClose,
+  onSaved,
+}: {
+  tx: Tx;
+  accounts: Account[];
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [form, setForm] = useState({
+    date: tx.date,
+    account_id: String(tx.account_id),
+    gross: String(tx.amount + tx.vat_amount),
+    description: tx.description,
+    counterparty: tx.counterparty,
+    vat_type: tx.vat_type,
+    channel: tx.channel ?? "",
+    evidence: tx.evidence ?? "",
+    deemed_input: tx.deemed_input === 1,
+    memo: tx.memo,
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const set = (k: string, v: unknown) => setForm((f) => ({ ...f, [k]: v }));
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    const res = await fetch(`/api/transactions/${tx.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...form,
+        gross: Number(form.gross),
+        channel: form.channel || null,
+        evidence: form.evidence || null,
+      }),
+    });
+    setBusy(false);
+    if (res.ok) onSaved();
+    else setError((await res.json()).error ?? "저장에 실패했습니다.");
+  };
+
+  return (
+    <div className="fixed inset-0 z-10 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <form
+        onSubmit={submit}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-xl border border-line bg-surface p-5 shadow-xl"
+      >
+        <h2 className="mb-4 text-base font-bold">거래 수정</h2>
+        <div className="grid gap-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-1">
+              <label>날짜</label>
+              <input type="date" value={form.date} onChange={(e) => set("date", e.target.value)} required />
+            </div>
+            <div className="grid gap-1">
+              <label>금액 (부가세 포함 총액)</label>
+              <input type="number" min={1} step={1} value={form.gross} onChange={(e) => set("gross", e.target.value)} required />
+            </div>
+          </div>
+          <div className="grid gap-1">
+            <label>계정과목</label>
+            <select value={form.account_id} onChange={(e) => set("account_id", e.target.value)} required>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}{a.kind === "income" ? " (수입)" : a.kind === "asset" ? " (고정자산)" : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-1">
+              <label>거래내용</label>
+              <input value={form.description} onChange={(e) => set("description", e.target.value)} />
+            </div>
+            <div className="grid gap-1">
+              <label>거래처</label>
+              <input value={form.counterparty} onChange={(e) => set("counterparty", e.target.value)} />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-1">
+              <label>과세 구분</label>
+              <select value={form.vat_type} onChange={(e) => set("vat_type", e.target.value)}>
+                <option value="taxable">과세</option>
+                <option value="exempt">면세</option>
+                <option value="none">해당 없음</option>
+              </select>
+            </div>
+            <div className="grid gap-1">
+              <label>증빙</label>
+              <select value={form.evidence} onChange={(e) => set("evidence", e.target.value)}>
+                <option value="">없음</option>
+                {Object.entries(EVIDENCE_LABELS).map(([k, v]) => (
+                  <option key={k} value={k}>{v}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="grid gap-1">
+            <label>매출 채널 (수입 거래만 해당)</label>
+            <select value={form.channel} onChange={(e) => set("channel", e.target.value)}>
+              <option value="">없음</option>
+              {Object.entries(CHANNEL_LABELS).map(([k, v]) => (
+                <option key={k} value={k}>{v}</option>
+              ))}
+            </select>
+          </div>
+          {form.vat_type === "exempt" && (
+            <label className="flex items-center gap-2 rounded-md bg-good-soft px-3 py-2 text-xs text-good">
+              <input
+                type="checkbox"
+                className="h-4 w-4"
+                checked={form.deemed_input}
+                onChange={(e) => set("deemed_input", e.target.checked)}
+              />
+              의제매입세액공제 대상 (면세 농·축·수산물 원재료)
+            </label>
+          )}
+        </div>
+        {error && <p className="mt-3 text-xs text-bad">{error}</p>}
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="rounded-md border border-line px-4 py-2 text-sm">
+            취소
+          </button>
+          <button disabled={busy} className="rounded-md bg-accent px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">
+            저장
+          </button>
+        </div>
+      </form>
     </div>
   );
 }

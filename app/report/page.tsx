@@ -12,7 +12,24 @@ type Vat = {
   cardCredit: number;
   estimated: number;
 };
-type Report = { year: number; taxpayerType: string; monthly: Monthly[]; vat: Vat[] };
+type IncomeTax = {
+  totalIncome: number;
+  totalExpense: number;
+  netIncome: number;
+  basicDeduction: number;
+  taxBase: number;
+  rate: number;
+  calculatedTax: number;
+  localTax: number;
+  total: number;
+};
+type Report = {
+  year: number;
+  taxpayerType: string;
+  monthly: Monthly[];
+  vat: Vat[];
+  incomeTax: IncomeTax;
+};
 
 const fmt = (n: number) => n.toLocaleString("ko-KR");
 
@@ -66,6 +83,28 @@ export default function ReportPage() {
           <p className="mb-8 text-xs text-mut">
             참고용 개략치입니다. 의제매입·발행세액공제는 한도와 요건이 있으며, 실제 세액은 신고
             시점의 세법과 홈택스 자료 기준으로 확정됩니다.
+          </p>
+
+          <h2 className="mb-2 text-sm font-bold text-ink-soft">
+            종합소득세 개략 추정 ({data.year + 1}년 5월 신고분)
+          </h2>
+          <div className="mb-2 rounded-xl border border-line bg-surface p-5">
+            <div className="text-xs font-medium text-mut">예상 세액 (지방소득세 포함)</div>
+            <div className="mt-1 text-2xl font-bold tabular-nums">{fmt(data.incomeTax.total)}원</div>
+            <dl className="mt-3 grid gap-1 text-xs text-ink-soft md:grid-cols-2 md:gap-x-10">
+              <Row k="총수입금액 (부가세 제외)" v={`${fmt(data.incomeTax.totalIncome)}원`} />
+              <Row k="필요경비 (−)" v={`${fmt(data.incomeTax.totalExpense)}원`} />
+              <Row k="소득금액" v={`${fmt(data.incomeTax.netIncome)}원`} />
+              <Row k="기본공제 (−)" v={`${fmt(data.incomeTax.basicDeduction)}원`} />
+              <Row k="과세표준 (개략)" v={`${fmt(data.incomeTax.taxBase)}원`} />
+              <Row k="적용세율" v={`${Math.round(data.incomeTax.rate * 100)}%`} />
+              <Row k="산출세액" v={`${fmt(data.incomeTax.calculatedTax)}원`} />
+              <Row k="지방소득세 (10%)" v={`${fmt(data.incomeTax.localTax)}원`} />
+            </dl>
+          </div>
+          <p className="mb-8 text-xs text-mut">
+            기본공제(본인 150만 원)만 반영한 참고치입니다. 부양가족 인적공제, 국민연금·노란우산
+            소득공제, 세액공제·감면은 반영되지 않아 실제 세액은 이보다 낮을 수 있습니다.
           </p>
 
           <h2 className="mb-2 text-sm font-bold text-ink-soft">월별 손익 (부가세 포함)</h2>
