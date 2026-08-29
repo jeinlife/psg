@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { EVIDENCE_LABELS } from "@/lib/accounts";
 
 type Account = { id: number; code: string; name: string; kind: string };
@@ -123,8 +123,32 @@ function ExpenseForm({
     deemed_input: false,
   });
   const [busy, setBusy] = useState(false);
+  const [ocrBusy, setOcrBusy] = useState(false);
+  const ocrRef = useRef<HTMLInputElement>(null);
 
   const set = (k: string, v: unknown) => setForm((f) => ({ ...f, [k]: v }));
+
+  const runOcr = async (file: File) => {
+    setOcrBusy(true);
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch("/api/ocr", { method: "POST", body: fd });
+    setOcrBusy(false);
+    if (!res.ok) {
+      onDone((await res.json()).error ?? "영수증을 인식하지 못했습니다.");
+      return;
+    }
+    const d = await res.json();
+    setForm((f) => ({
+      ...f,
+      date: d.date ?? f.date,
+      gross: d.total != null ? String(d.total) : f.gross,
+      counterparty: d.vendor ?? f.counterparty,
+      description: d.description ?? f.description,
+      vat_type: d.has_vat ? "taxable" : f.vat_type,
+    }));
+    onDone("영수증 내용을 채웠습니다. 확인 후 저장하세요.");
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -146,7 +170,24 @@ function ExpenseForm({
 
   return (
     <form onSubmit={submit} className="rounded-xl border border-line bg-surface p-5">
-      <h2 className="mb-1 text-base font-bold">지출 입력</h2>
+      <div className="mb-1 flex items-center justify-between">
+        <h2 className="text-base font-bold">지출 입력</h2>
+        <input
+          ref={ocrRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          className="hidden"
+          onChange={(e) => e.target.files?.[0] && runOcr(e.target.files[0])}
+        />
+        <button
+          type="button"
+          onClick={() => ocrRef.current?.click()}
+          disabled={ocrBusy}
+          className="rounded-md border border-line px-2.5 py-1 text-xs text-ink-soft hover:border-accent hover:text-accent disabled:opacity-40"
+        >
+          {ocrBusy ? "인식 중…" : "📷 영수증으로 입력"}
+        </button>
+      </div>
       <p className="mb-4 text-xs text-mut">금액은 부가세 포함 총액으로 입력하세요.</p>
       <div className="grid gap-3">
         <div className="grid grid-cols-2 gap-3">

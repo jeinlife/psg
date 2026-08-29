@@ -54,6 +54,17 @@ function migrate(db: Database.Database) {
     );
     CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(date);
 
+    -- 영수증 사진 등 증빙 첨부 (거래당 1개, 재업로드 시 교체)
+    CREATE TABLE IF NOT EXISTS attachments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      transaction_id INTEGER NOT NULL REFERENCES transactions(id),
+      filename TEXT NOT NULL,
+      mime TEXT NOT NULL,
+      path TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_att_tx ON attachments(transaction_id);
+
     -- 종합소득세 누진세율표 (연도별)
     CREATE TABLE IF NOT EXISTS income_tax_brackets (
       year INTEGER NOT NULL,

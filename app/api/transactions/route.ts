@@ -13,7 +13,8 @@ export async function GET(req: NextRequest) {
   }
   const rows = db
     .prepare(
-      `SELECT t.*, a.name AS account_name, a.kind AS account_kind
+      `SELECT t.*, a.name AS account_name, a.kind AS account_kind,
+              (SELECT id FROM attachments WHERE transaction_id = t.id LIMIT 1) AS attachment_id
        FROM transactions t JOIN accounts a ON a.id = t.account_id
        WHERE t.deleted_at IS NULL AND t.date LIKE ?
        ORDER BY t.date, t.id`

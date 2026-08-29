@@ -10,6 +10,7 @@ export const metadata: Metadata = {
 const NAV = [
   { href: "/", label: "오늘의 입력" },
   { href: "/ledger", label: "장부" },
+  { href: "/import", label: "가져오기" },
   { href: "/report", label: "리포트" },
   { href: "/settings", label: "설정" },
 ];

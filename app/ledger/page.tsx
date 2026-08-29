@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CHANNEL_LABELS, EVIDENCE_LABELS } from "@/lib/accounts";
 
 type Tx = {
@@ -18,6 +18,7 @@ type Tx = {
   evidence: string | null;
   deemed_input: number;
   memo: string;
+  attachment_id: number | null;
 };
 
 type Account = { id: number; code: string; name: string; kind: string };
@@ -127,6 +128,7 @@ export default function LedgerPage() {
                     ].filter(Boolean).join(" · ")}
                   </td>
                   <td className="px-3 py-2 text-right whitespace-nowrap">
+                    <AttachButton tx={r} onChanged={load} />
                     <button onClick={() => setEditing(r)} className="mr-2 text-xs text-mut hover:text-accent">
                       수정
                     </button>
@@ -153,6 +155,53 @@ export default function LedgerPage() {
         />
       )}
     </div>
+  );
+}
+
+function AttachButton({ tx, onChanged }: { tx: Tx; onChanged: () => void }) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+
+  const upload = async (file: File) => {
+    setBusy(true);
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch(`/api/transactions/${tx.id}/attachment`, { method: "POST", body: fd });
+    setBusy(false);
+    if (!res.ok) alert((await res.json()).error ?? "업로드에 실패했습니다.");
+    onChanged();
+  };
+
+  return (
+    <>
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/*,application/pdf"
+        className="hidden"
+        onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])}
+      />
+      {tx.attachment_id ? (
+        <a
+          href={`/api/attachments/${tx.attachment_id}`}
+          target="_blank"
+          rel="noreferrer"
+          title="첨부 보기 (다시 올리려면 옆의 수정 대신 여기서 확인 후 재업로드)"
+          className="mr-2 text-xs text-good hover:underline"
+        >
+          📎보기
+        </a>
+      ) : (
+        <button
+          onClick={() => fileRef.current?.click()}
+          disabled={busy}
+          title="영수증 사진 첨부"
+          className="mr-2 text-xs text-mut hover:text-accent disabled:opacity-40"
+        >
+          {busy ? "…" : "📎첨부"}
+        </button>
+      )}
+    </>
   );
 }
 
